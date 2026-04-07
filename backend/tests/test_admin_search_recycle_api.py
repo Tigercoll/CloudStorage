@@ -1,4 +1,4 @@
-﻿def test_admin_can_manage_users_search_and_recycle_bin(client, auth_headers):
+def test_admin_can_manage_users_search_and_recycle_bin(client, auth_headers):
     user_response = client.post(
         "/api/v1/admin/users",
         json={
@@ -66,3 +66,10 @@
     recycle_response = client.get("/api/v1/admin/recycle-bin", headers=auth_headers)
     assert recycle_response.status_code == 200
     assert recycle_response.json()["data"][0]["id"] == file_id
+
+
+def test_admin_can_list_roles_for_grant_ui(client, auth_headers):
+    response = client.get("/api/v1/admin/roles", headers=auth_headers)
+    assert response.status_code == 200
+    role_codes = {item["code"] for item in response.json()["data"]}
+    assert {"system_admin", "member"}.issubset(role_codes)

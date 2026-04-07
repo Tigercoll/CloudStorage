@@ -30,6 +30,12 @@ def serialize_user(user: User) -> dict:
     }
 
 
+@router.get("/roles")
+def list_roles(session: Session = Depends(get_db_session), _: User = Depends(get_current_admin)):
+    roles = session.scalars(select(Role).order_by(Role.code.asc())).all()
+    return ok([{"id": role.id, "code": role.code, "name": role.name} for role in roles])
+
+
 @router.get("/users")
 def list_users(
     keyword: str | None = None,
@@ -58,10 +64,10 @@ def create_user(
     admin: User = Depends(get_current_admin),
 ):
     if session.scalar(select(User).where(User.username == payload.username)):
-        raise ApiError(409, "USERNAME_EXISTS", "用户名已存在")
+        raise ApiError(409, "USERNAME_EXISTS", "Username already exists.")
     roles = session.scalars(select(Role).where(Role.code.in_(payload.role_codes))).all()
     if len(roles) != len(set(payload.role_codes)):
-        raise ApiError(400, "INVALID_ROLE", "角色不存在")
+        raise ApiError(400, "INVALID_ROLE", "One or more role codes are invalid.")
     user = User(
         username=payload.username,
         display_name=payload.display_name,
@@ -96,7 +102,7 @@ def update_user(
 ):
     user = session.scalar(select(User).options(selectinload(User.roles)).where(User.id == user_id))
     if not user:
-        raise ApiError(404, "USER_NOT_FOUND", "用户不存在")
+        raise ApiError(404, "USER_NOT_FOUND", "User not found.")
     if payload.display_name is not None:
         user.display_name = payload.display_name
     if payload.status is not None:
@@ -104,7 +110,7 @@ def update_user(
     if payload.role_codes is not None:
         roles = session.scalars(select(Role).where(Role.code.in_(payload.role_codes))).all()
         if len(roles) != len(set(payload.role_codes)):
-            raise ApiError(400, "INVALID_ROLE", "角色不存在")
+            raise ApiError(400, "INVALID_ROLE", "One or more role codes are invalid.")
         user.roles = roles
     user.updated_by = admin.id
     write_audit_log(
@@ -129,7 +135,7 @@ def reset_password(
 ):
     user = session.get(User, user_id)
     if not user:
-        raise ApiError(404, "USER_NOT_FOUND", "用户不存在")
+        raise ApiError(404, "USER_NOT_FOUND", "User not found.")
     user.password_hash = get_password_hash(payload.new_password)
     user.updated_by = admin.id
     write_audit_log(
@@ -242,10 +248,10 @@ def restore_item(
     if target_type == "file":
         item = session.scalar(select(File).where(File.id == target_id, File.status == "deleted"))
         if not item:
-            raise ApiError(404, "FILE_NOT_FOUND", "文件不存在")
+            raise ApiError(404, "FILE_NOT_FOUND", "File not found.")
         parent = session.get(Directory, item.directory_id)
         if not parent or parent.status != "active":
-            raise ApiError(409, "PARENT_NOT_FOUND", "原父目录不存在，无法恢复")
+            raise ApiError(409, "PARENT_NOT_FOUND", "Parent directory not found.")
         item.status = "active"
         item.deleted_at = None
         item.deleted_by = None
@@ -254,16 +260,16 @@ def restore_item(
             select(Directory).where(Directory.id == target_id, Directory.status == "deleted")
         )
         if not item:
-            raise ApiError(404, "DIRECTORY_NOT_FOUND", "目录不存在")
+            raise ApiError(404, "DIRECTORY_NOT_FOUND", "Directory not found.")
         if item.parent_id:
             parent = session.get(Directory, item.parent_id)
             if not parent or parent.status != "active":
-                raise ApiError(409, "PARENT_NOT_FOUND", "原父目录不存在，无法恢复")
+                raise ApiError(409, "PARENT_NOT_FOUND", "Parent directory not found.")
         item.status = "active"
         item.deleted_at = None
         item.deleted_by = None
     else:
-        raise ApiError(400, "INVALID_TARGET_TYPE", "不支持的回收站对象类型")
+        raise ApiError(400, "INVALID_TARGET_TYPE", "Unsupported recycle-bin target type.")
     write_audit_log(
         session,
         actor_id=admin.id,
@@ -284,20 +290,50 @@ def purge_item(
     session: Session = Depends(get_db_session),
     admin: User = Depends(get_current_admin),
 ):
+    storage = request.app.state.storage
     if target_type == "file":
         item = session.scalar(select(File).where(File.id == target_id, File.status == "deleted"))
         if not item:
-            raise ApiError(404, "FILE_NOT_FOUND", "文件不存在")
+            raise ApiError(404, "FILE_NOT_FOUND", "File not found.")
+        original_key = item.storage_key
+        preview_key = item.preview_storage_key
         session.delete(item)
+        storage.delete_object(original_key)
+        storage.delete_object(preview_key)
     elif target_type == "directory":
         item = session.scalar(
             select(Directory).where(Directory.id == target_id, Directory.status == "deleted")
         )
         if not item:
-            raise ApiError(404, "DIRECTORY_NOT_FOUND", "目录不存在")
-        session.delete(item)
+            raise ApiError(404, "DIRECTORY_NOT_FOUND", "Directory not found.")
+        deleted_directories = session.scalars(
+            select(Directory)
+            .where(
+                or_(
+                    Directory.id == item.id,
+                    Directory.full_path_cache.like(f"{item.full_path_cache}/%"),
+                ),
+                Directory.status == "deleted",
+            )
+            .order_by(Directory.depth.desc())
+        ).all()
+        directory_ids = [directory.id for directory in deleted_directories]
+        deleted_files = []
+        if directory_ids:
+            deleted_files = session.scalars(
+                select(File).where(
+                    File.directory_id.in_(directory_ids),
+                    File.status == "deleted",
+                )
+            ).all()
+        for deleted_file in deleted_files:
+            storage.delete_object(deleted_file.storage_key)
+            storage.delete_object(deleted_file.preview_storage_key)
+            session.delete(deleted_file)
+        for deleted_directory in deleted_directories:
+            session.delete(deleted_directory)
     else:
-        raise ApiError(400, "INVALID_TARGET_TYPE", "不支持的回收站对象类型")
+        raise ApiError(400, "INVALID_TARGET_TYPE", "Unsupported recycle-bin target type.")
     write_audit_log(
         session,
         actor_id=admin.id,

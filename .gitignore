@@ -36,3 +36,4 @@ data/
 postgres_data/
 redis_data/
 *.log
+*.db

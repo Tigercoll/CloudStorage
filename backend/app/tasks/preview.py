@@ -10,6 +10,14 @@ from app.storage.local import LocalStorageProvider
 from app.tasks.celery_app import celery_app
 
 
+def enqueue_preview(file_id: str, storage_root: str) -> None:
+    try:
+        convert_office_to_pdf.delay(file_id=file_id, storage_root=storage_root)
+    except Exception:
+        # Keep upload/retry APIs responsive even if the broker is temporarily unavailable.
+        return
+
+
 @celery_app.task(name="preview.convert")
 def convert_office_to_pdf(file_id: str, storage_root: str):
     if SessionLocal is None:

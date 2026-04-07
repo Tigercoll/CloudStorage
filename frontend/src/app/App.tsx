@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { Result, Spin } from 'antd';
+import { ConfigProvider, Result } from 'antd';
+import zhCN from 'antd/locale/zh_CN';
 import { useMemo } from 'react';
 import { Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 
@@ -15,6 +16,7 @@ function AuthenticatedFileLayout() {
   return (
     <UserShell
       isAdmin={auth.isAdmin}
+      userName={auth.user?.display_name ?? auth.user?.username ?? '当前用户'}
       onLogout={() => {
         auth.logout();
         navigate('/login');
@@ -30,11 +32,12 @@ function AdminLayout() {
   const navigate = useNavigate();
 
   if (!auth.isAdmin) {
-    return <Result status="403" title="403" subTitle="You do not have access to the admin console." />;
+    return <Result status="403" title="403" subTitle="你无权访问管理后台。" />;
   }
 
   return (
     <AdminShell
+      userName={auth.user?.display_name ?? auth.user?.username ?? '管理员'}
       onBack={() => navigate('/app/files')}
       onLogout={() => {
         auth.logout();
@@ -85,8 +88,39 @@ export function App() {
   const queryClient = useMemo(() => new QueryClient(), []);
 
   return (
-    <QueryClientProvider client={queryClient}>
-      <AppRoutes />
-    </QueryClientProvider>
+    <ConfigProvider
+      locale={zhCN}
+      theme={{
+        token: {
+          colorPrimary: '#155eef',
+          colorInfo: '#155eef',
+          colorSuccess: '#0f9f6e',
+          colorWarning: '#d97706',
+          colorError: '#dc2626',
+          colorBgLayout: '#f3f6fb',
+          colorBorderSecondary: '#e6ecf5',
+          borderRadius: 14,
+          boxShadowSecondary: '0 12px 32px rgba(15, 23, 42, 0.08)',
+          fontSize: 14,
+        },
+        components: {
+          Layout: {
+            bodyBg: '#f3f6fb',
+            headerBg: '#ffffff',
+            siderBg: '#081a36',
+          },
+          Card: {
+            headerBg: 'transparent',
+          },
+          Table: {
+            headerBg: '#f8fafc',
+          },
+        },
+      }}
+    >
+      <QueryClientProvider client={queryClient}>
+        <AppRoutes />
+      </QueryClientProvider>
+    </ConfigProvider>
   );
 }

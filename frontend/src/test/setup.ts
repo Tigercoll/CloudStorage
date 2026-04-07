@@ -23,3 +23,13 @@ window.getComputedStyle = ((element: Element, pseudoElt?: string | null) => {
   }
   return originalGetComputedStyle(element);
 }) as typeof window.getComputedStyle;
+
+Object.defineProperty(URL, 'createObjectURL', {
+  writable: true,
+  value: () => 'blob:mock-object-url',
+});
+
+Object.defineProperty(URL, 'revokeObjectURL', {
+  writable: true,
+  value: () => {},
+});

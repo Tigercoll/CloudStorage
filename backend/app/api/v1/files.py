@@ -28,6 +28,7 @@ from app.services.permissions import (
     require_directory_permission,
     resolve_directory_permissions,
 )
+from app.tasks.preview import enqueue_preview
 
 router = APIRouter(tags=["files"])
 
@@ -200,6 +201,7 @@ def complete_upload_session(
     session.add(file)
     if preview_job:
         session.add(preview_job)
+        enqueue_preview(file.id, settings.storage_root)
     write_audit_log(
         session,
         actor_id=user.id,
@@ -393,6 +395,7 @@ def retry_preview(
     session: Session = Depends(get_db_session),
     user: User = Depends(get_current_user),
 ):
+    settings = get_runtime_settings(request)
     file = get_file_or_404(session, file_id)
     directory = get_directory_or_404(session, file.directory_id)
     permissions = require_directory_permission(session, user, directory, "can_manage")
@@ -403,6 +406,7 @@ def retry_preview(
     file.preview_status = "pending"
     file.preview_error = None
     session.add(PreviewJob(file_id=file.id, status="pending", created_by=user.id))
+    enqueue_preview(file.id, settings.storage_root)
     write_audit_log(
         session,
         actor_id=user.id,

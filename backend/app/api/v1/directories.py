@@ -42,6 +42,19 @@ def serialize_directory(directory: Directory, permissions: dict[str, bool] | Non
     }
 
 
+def recalculate_descendant_paths(
+    session: Session, old_prefix: str, new_prefix: str, *, updated_by: str
+) -> None:
+    descendants = session.scalars(
+        select(Directory).where(Directory.full_path_cache.like(f"{old_prefix}/%"))
+    ).all()
+    for item in descendants:
+        suffix = item.full_path_cache.removeprefix(old_prefix)
+        item.full_path_cache = f"{new_prefix}{suffix}"
+        item.depth = max(item.full_path_cache.count("/") - 1, 0)
+        item.updated_by = updated_by
+
+
 def build_tree_items(directories: list[Directory], session: Session, user: User):
     items = {
         directory.id: serialize_directory(
@@ -189,11 +202,15 @@ def rename_directory(
 ):
     directory = get_directory_or_404(session, directory_id)
     require_directory_permission(session, user, directory, "can_manage")
+    old_path = directory.full_path_cache
     ensure_unique_directory_name(session, directory.parent_id, payload.name, exclude_id=directory.id)
     directory.name = payload.name
     parent = session.get(Directory, directory.parent_id) if directory.parent_id else None
     directory.full_path_cache, directory.depth = build_path(parent, payload.name)
     directory.updated_by = user.id
+    recalculate_descendant_paths(
+        session, old_path, directory.full_path_cache, updated_by=user.id
+    )
     write_audit_log(
         session,
         actor_id=user.id,
@@ -218,12 +235,24 @@ def move_directory(
     directory = get_directory_or_404(session, directory_id)
     require_directory_permission(session, user, directory, "can_manage")
     target_parent = get_directory_or_404(session, payload.target_parent_id) if payload.target_parent_id else None
+    old_path = directory.full_path_cache
     if target_parent is not None:
         require_directory_permission(session, user, target_parent, "can_upload")
+        if target_parent.id == directory.id or target_parent.full_path_cache.startswith(
+            f"{old_path}/"
+        ):
+            raise ApiError(
+                409,
+                "INVALID_MOVE_TARGET",
+                "Cannot move a directory into itself or one of its descendants.",
+            )
     ensure_unique_directory_name(session, payload.target_parent_id, directory.name, exclude_id=directory.id)
     directory.parent_id = payload.target_parent_id
     directory.full_path_cache, directory.depth = build_path(target_parent, directory.name)
     directory.updated_by = user.id
+    recalculate_descendant_paths(
+        session, old_path, directory.full_path_cache, updated_by=user.id
+    )
     write_audit_log(
         session,
         actor_id=user.id,

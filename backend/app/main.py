@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
+from app.core import database as db
 from app.api.v1.router import api_router
 from app.core.config import Settings, get_settings, set_settings
 from app.core.database import Base, SessionLocal, configure_database, get_engine
@@ -16,7 +17,7 @@ from app.storage.local import LocalStorageProvider
 
 
 def seed_initial_data(settings: Settings):
-    with SessionLocal() as session:
+    with db.SessionLocal() as session:
         existing_roles = {role.code: role for role in session.scalars(select(Role)).all()}
         changed = False
         for code, name in [("system_admin", "System Admin"), ("member", "Member")]:
@@ -52,7 +53,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
-        Base.metadata.create_all(bind=get_engine())
+        if settings.database_url.startswith("sqlite"):
+            Base.metadata.create_all(bind=get_engine())
         storage.ensure_dirs()
         seed_initial_data(settings)
         yield
