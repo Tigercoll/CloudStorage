@@ -1,3 +1,11 @@
+from app.models import StorageDirectory
+from app.services.storage_directories import (
+    check_storage_directory,
+    get_current_storage_directory,
+    get_storage_provider_for_directory,
+)
+
+
 def test_admin_can_create_storage_directory(client, auth_headers, tmp_path):
     response = client.post(
         "/api/v1/admin/storage-directories",
@@ -18,6 +26,52 @@ def test_relative_path_is_rejected(client, auth_headers):
     )
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "INVALID_ABSOLUTE_PATH"
+
+
+def test_check_storage_directory_creates_subdirectories_and_reports_writable(tmp_path):
+    root = tmp_path / "managed-storage"
+
+    status = check_storage_directory(root)
+
+    assert status["is_writable"] is True
+    assert status["last_error"] is None
+    assert (root / "originals").exists()
+    assert (root / "previews").exists()
+    assert (root / "uploads").exists()
+
+
+def test_get_current_storage_directory_returns_active_current_record(db_session, tmp_path):
+    storage_directory = StorageDirectory(
+        name="当前目录",
+        absolute_path=str(tmp_path / "current-storage"),
+        status="active",
+        is_current=True,
+        is_writable=True,
+    )
+    db_session.add(storage_directory)
+    db_session.commit()
+
+    current = get_current_storage_directory(db_session)
+
+    assert current is not None
+    assert current.id == storage_directory.id
+
+
+def test_get_storage_provider_for_directory_uses_directory_absolute_path(tmp_path):
+    storage_directory = StorageDirectory(
+        name="盘A",
+        absolute_path=str(tmp_path / "disk-a"),
+        status="active",
+        is_current=True,
+        is_writable=True,
+    )
+
+    provider = get_storage_provider_for_directory(storage_directory)
+
+    assert provider.root == tmp_path / "disk-a"
+    assert (tmp_path / "disk-a" / "originals").exists()
+    assert (tmp_path / "disk-a" / "previews").exists()
+    assert (tmp_path / "disk-a" / "uploads").exists()
 
 
 def test_used_storage_directory_patch_creates_replacement_record(client, auth_headers, tmp_path):

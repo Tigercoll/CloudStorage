@@ -49,18 +49,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     set_settings(settings)
     configure_database(settings)
-    storage = LocalStorageProvider(settings.storage_root)
+    storage = (
+        LocalStorageProvider(settings.storage_root)
+        if settings.storage_backend_mode == "fixed_local"
+        else None
+    )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         if settings.database_url.startswith("sqlite"):
             Base.metadata.create_all(bind=get_engine())
-        storage.ensure_dirs()
+        if storage is not None:
+            storage.ensure_dirs()
         seed_initial_data(settings)
         yield
 
     app = FastAPI(title=settings.app_name, lifespan=lifespan)
     app.state.settings = settings
+    app.state.storage_mode = settings.storage_backend_mode
     app.state.storage = storage
 
     app.add_middleware(
