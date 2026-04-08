@@ -1,0 +1,17 @@
+.git
+.gitignore
+.worktrees
+
+backend/.venv
+backend/.pytest_cache
+backend/.ruff_cache
+backend/__pycache__
+backend/**/*.pyc
+backend/*.db
+
+frontend/node_modules
+frontend/dist
+
+data
+**/__pycache__
+**/*.pyc
