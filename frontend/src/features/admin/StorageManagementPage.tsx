@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import dayjs from 'dayjs';
 import { useMemo, useState } from 'react';
 
-import { apiClient } from '../../shared/api/client';
+import { apiClient, getApiErrorCode, getApiErrorMessage } from '../../shared/api/client';
 import { EnterpriseMetricGrid, EnterprisePageHeader, EnterpriseSection } from '../../shared/components/EnterprisePage';
 
 type StorageDirectoryRow = {
@@ -29,22 +29,6 @@ type StorageDirectoryFormValues = {
   name: string;
   absolute_path: string;
 };
-
-function getApiErrorCode(error: unknown): string | undefined {
-  if (typeof error !== 'object' || error === null || !('response' in error)) {
-    return undefined;
-  }
-
-  return (error as { response?: { data?: { error?: { code?: string } } } }).response?.data?.error?.code;
-}
-
-function getApiErrorMessage(error: unknown, fallback: string): string {
-  if (typeof error !== 'object' || error === null || !('response' in error)) {
-    return fallback;
-  }
-
-  return (error as { response?: { data?: { error?: { message?: string } } } }).response?.data?.error?.message ?? fallback;
-}
 
 function normalizeStorageDirectory(item: unknown): StorageDirectoryRow | null {
   if (!item || typeof item !== 'object') {
@@ -110,6 +94,10 @@ function formatDateTime(value?: string | null) {
   return dayjs(value).format('YYYY-MM-DD HH:mm');
 }
 
+function resolveApiErrorMessage(error: unknown, fallback: string): string {
+  return getApiErrorMessage(error) ?? fallback;
+}
+
 export function StorageManagementPage() {
   const queryClient = useQueryClient();
   const [messageApi, messageContext] = message.useMessage();
@@ -147,7 +135,7 @@ export function StorageManagementPage() {
       messageApi.success('存储目录创建成功');
     },
     onError: (error) => {
-      messageApi.error(getApiErrorMessage(error, '创建存储目录失败'));
+      messageApi.error(resolveApiErrorMessage(error, '创建存储目录失败'));
     },
   });
 
@@ -165,7 +153,7 @@ export function StorageManagementPage() {
       messageApi.success('存储目录已更新');
     },
     onError: (error) => {
-      messageApi.error(getApiErrorMessage(error, '更新存储目录失败'));
+      messageApi.error(resolveApiErrorMessage(error, '更新存储目录失败'));
     },
   });
 
@@ -176,7 +164,7 @@ export function StorageManagementPage() {
       messageApi.success('已切换为当前目录');
     },
     onError: (error) => {
-      messageApi.error(getApiErrorMessage(error, '切换当前目录失败'));
+      messageApi.error(resolveApiErrorMessage(error, '切换当前目录失败'));
     },
   });
 
@@ -187,7 +175,7 @@ export function StorageManagementPage() {
       messageApi.success('目录检测完成');
     },
     onError: (error) => {
-      messageApi.error(getApiErrorMessage(error, '目录检测失败'));
+      messageApi.error(resolveApiErrorMessage(error, '目录检测失败'));
     },
   });
 
@@ -198,7 +186,7 @@ export function StorageManagementPage() {
       messageApi.success('目录已禁用');
     },
     onError: (error) => {
-      messageApi.error(getApiErrorMessage(error, '禁用目录失败'));
+      messageApi.error(resolveApiErrorMessage(error, '禁用目录失败'));
     },
   });
 
@@ -363,9 +351,7 @@ export function StorageManagementPage() {
         }}
       >
         <Space direction="vertical" size={12} style={{ width: '100%' }}>
-          {(editingRow?.used_file_count ?? 0) > 0 ? (
-            <Alert type="warning" showIcon message="保存后将创建新的存储目录并切换为当前目录" />
-          ) : null}
+          <Alert type="warning" showIcon message="保存后将创建新的存储目录并切换为当前目录" />
           <Form form={editForm} layout="vertical">
             <Form.Item label="目录名称" name="name" rules={[{ required: true, message: '请输入目录名称' }]}>
               <Input maxLength={128} />

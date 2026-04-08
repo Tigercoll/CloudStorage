@@ -11,7 +11,7 @@ import { AdminShell } from '../features/admin/AdminShell';
 import { StorageManagementPage } from '../features/admin/StorageManagementPage';
 import { FileCenterPage, UserShell } from '../features/files/FileCenterPage';
 import { PreviewPage } from '../features/files/PreviewPage';
-import { apiClient } from '../shared/api/client';
+import { apiClient, getApiErrorCode } from '../shared/api/client';
 
 function parseManagedStorageMode(payload: unknown): boolean {
   if (Array.isArray(payload)) {
@@ -29,14 +29,6 @@ function parseManagedStorageMode(payload: unknown): boolean {
   }
 
   return false;
-}
-
-function getApiErrorCode(error: unknown): string | undefined {
-  if (typeof error !== 'object' || error === null || !('response' in error)) {
-    return undefined;
-  }
-
-  return (error as { response?: { data?: { error?: { code?: string } } } }).response?.data?.error?.code;
 }
 
 function AuthenticatedFileLayout() {
