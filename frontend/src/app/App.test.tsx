@@ -48,4 +48,17 @@ describe('App routing', () => {
     expect((await screen.findAllByText('用户管理')).length).toBeGreaterThan(0);
     expect(screen.getAllByText('目录授权').length).toBeGreaterThan(0);
   });
+
+  it('shows 存储管理 menu for system admin in managed local mode', async () => {
+    renderApp('/admin/storage-directories', {
+      token: 'token',
+      user: {
+        username: 'admin',
+        display_name: 'Administrator',
+        roles: ['system_admin'],
+      },
+    });
+
+    expect(await screen.findByText('存储管理')).toBeInTheDocument();
+  });
 });
