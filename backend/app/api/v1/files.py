@@ -32,6 +32,7 @@ from app.services.storage_directories import (
     get_current_storage_directory,
     get_storage_provider_by_id,
     get_storage_provider_for_directory,
+    get_storage_provider_for_file,
 )
 from app.tasks.preview import enqueue_preview
 
@@ -68,6 +69,20 @@ def resolve_upload_storage(request: Request, session: Session, storage_directory
 
     current_storage_directory = get_current_managed_storage_directory(session)
     return get_storage_provider_for_directory(current_storage_directory)
+
+
+def resolve_file_storage(request: Request, session: Session, file: File):
+    fixed_storage = get_storage(request)
+    if fixed_storage is not None:
+        return fixed_storage
+    provider = get_storage_provider_for_file(session, file)
+    if provider is None:
+        raise ApiError(
+            409,
+            "STORAGE_DIRECTORY_NOT_CONFIGURED",
+            "请先在管理后台配置本地存储目录。",
+        )
+    return provider
 
 
 def serialize_file(file: File, permissions: dict[str, bool] | None = None) -> dict:
@@ -364,8 +379,8 @@ def download_file(
     session: Session = Depends(get_db_session),
     user: User = Depends(get_current_user),
 ):
-    storage = get_storage(request)
     file = get_file_or_404(session, file_id)
+    storage = resolve_file_storage(request, session, file)
     directory = get_directory_or_404(session, file.directory_id)
     require_directory_permission(session, user, directory, "can_download")
     write_audit_log(
@@ -409,8 +424,8 @@ def preview_content(
     session: Session = Depends(get_db_session),
     user: User = Depends(get_current_user),
 ):
-    storage = get_storage(request)
     file = get_file_or_404(session, file_id)
+    storage = resolve_file_storage(request, session, file)
     directory = get_directory_or_404(session, file.directory_id)
     require_directory_permission(session, user, directory, "can_read")
     if file.preview_status != "ready" or not file.preview_storage_key:

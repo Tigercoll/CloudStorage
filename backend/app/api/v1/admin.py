@@ -24,6 +24,7 @@ from app.services.security import get_password_hash
 from app.services.storage_directories import (
     check_storage_directory,
     get_current_storage_directory,
+    get_storage_provider_for_file,
     storage_directory_has_persisted_files,
     validate_absolute_path,
 )
@@ -549,11 +550,11 @@ def purge_item(
     session: Session = Depends(get_db_session),
     admin: User = Depends(get_current_admin),
 ):
-    storage = request.app.state.storage
     if target_type == "file":
         item = session.scalar(select(File).where(File.id == target_id, File.status == "deleted"))
         if not item:
             raise ApiError(404, "FILE_NOT_FOUND", "File not found.")
+        storage = request.app.state.storage or get_storage_provider_for_file(session, item)
         original_key = item.storage_key
         preview_key = item.preview_storage_key
         session.delete(item)
@@ -586,6 +587,7 @@ def purge_item(
                 )
             ).all()
         for deleted_file in deleted_files:
+            storage = request.app.state.storage or get_storage_provider_for_file(session, deleted_file)
             storage.delete_object(deleted_file.storage_key)
             storage.delete_object(deleted_file.preview_storage_key)
             session.delete(deleted_file)

@@ -69,6 +69,16 @@ def get_storage_provider_by_id(
     return get_storage_provider_for_directory(storage_directory)
 
 
+def get_storage_provider_for_file(session: Session, file: File) -> LocalStorageProvider | None:
+    provider = get_storage_provider_by_id(session, file.storage_directory_id)
+    if provider is not None:
+        return provider
+    current_storage_directory = get_current_storage_directory(session)
+    if current_storage_directory is None:
+        return None
+    return get_storage_provider_for_directory(current_storage_directory)
+
+
 def storage_directory_has_persisted_files(
     session: Session,
     storage_directory: StorageDirectory,
