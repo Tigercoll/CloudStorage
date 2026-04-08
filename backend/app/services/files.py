@@ -46,6 +46,7 @@ def finalize_upload(
     file = File(
         id=file_id,
         directory_id=upload_session.directory_id,
+        storage_directory_id=upload_session.storage_directory_id,
         original_name=upload_session.original_name,
         extension=extension,
         mime_type=upload_session.mime_type,

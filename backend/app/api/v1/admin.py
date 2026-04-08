@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import or_, select
@@ -10,10 +11,22 @@ from app.api.v1.deps import get_current_admin
 from app.core.database import get_db_session
 from app.core.errors import ApiError
 from app.core.responses import ok
-from app.models import AuditLog, Directory, File, Role, User
-from app.schemas.dto import CreateUserRequest, ResetPasswordRequest, UpdateUserRequest
+from app.models import AuditLog, Directory, File, Role, StorageDirectory, User
+from app.schemas.dto import (
+    CreateStorageDirectoryRequest,
+    CreateUserRequest,
+    ResetPasswordRequest,
+    UpdateStorageDirectoryRequest,
+    UpdateUserRequest,
+)
 from app.services.audit import write_audit_log
 from app.services.security import get_password_hash
+from app.services.storage_directories import (
+    check_storage_directory,
+    get_current_storage_directory,
+    storage_directory_has_persisted_files,
+    validate_absolute_path,
+)
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -27,6 +40,38 @@ def serialize_user(user: User) -> dict:
         "roles": [role.code for role in user.roles],
         "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
         "created_at": user.created_at.isoformat(),
+    }
+
+
+def ensure_managed_storage_mode(request: Request) -> None:
+    if request.app.state.storage_mode != "managed_local":
+        raise ApiError(409, "STORAGE_MODE_DISABLED", "Managed local storage mode is not enabled.")
+
+
+def get_storage_directory_or_404(session: Session, storage_directory_id: str) -> StorageDirectory:
+    storage_directory = session.get(StorageDirectory, storage_directory_id)
+    if not storage_directory:
+        raise ApiError(404, "STORAGE_DIRECTORY_NOT_FOUND", "Storage directory not found.")
+    return storage_directory
+
+
+def serialize_storage_directory(
+    storage_directory: StorageDirectory,
+    *,
+    switched: bool = False,
+) -> dict:
+    return {
+        "id": storage_directory.id,
+        "name": storage_directory.name,
+        "absolute_path": storage_directory.absolute_path,
+        "status": storage_directory.status,
+        "is_current": storage_directory.is_current,
+        "is_writable": storage_directory.is_writable,
+        "last_check_at": storage_directory.last_check_at.isoformat()
+        if storage_directory.last_check_at
+        else None,
+        "last_error": storage_directory.last_error,
+        "switched": switched,
     }
 
 
@@ -54,6 +99,220 @@ def list_users(
     if role_code:
         users = [user for user in users if role_code in {role.code for role in user.roles}]
     return ok([serialize_user(user) for user in users])
+
+
+@router.get("/storage-directories")
+def list_storage_directories(
+    request: Request,
+    session: Session = Depends(get_db_session),
+    _: User = Depends(get_current_admin),
+):
+    ensure_managed_storage_mode(request)
+    directories = session.scalars(
+        select(StorageDirectory).order_by(StorageDirectory.is_current.desc(), StorageDirectory.created_at.asc())
+    ).all()
+    return ok([serialize_storage_directory(directory) for directory in directories])
+
+
+@router.post("/storage-directories", status_code=201)
+def create_storage_directory(
+    payload: CreateStorageDirectoryRequest,
+    request: Request,
+    session: Session = Depends(get_db_session),
+    admin: User = Depends(get_current_admin),
+):
+    ensure_managed_storage_mode(request)
+    try:
+        absolute_path = str(validate_absolute_path(payload.absolute_path))
+    except ValueError as exc:
+        raise ApiError(400, "INVALID_ABSOLUTE_PATH", str(exc)) from exc
+    existing = session.scalar(
+        select(StorageDirectory).where(StorageDirectory.absolute_path == absolute_path)
+    )
+    if existing:
+        raise ApiError(409, "STORAGE_PATH_CONFLICT", "Storage path already exists.")
+    check_result = check_storage_directory(absolute_path)
+    storage_directory = StorageDirectory(
+        name=payload.name,
+        absolute_path=absolute_path,
+        status="active",
+        is_current=get_current_storage_directory(session) is None,
+        is_writable=bool(check_result["is_writable"]),
+        last_check_at=datetime.now(UTC),
+        last_error=check_result["last_error"],
+        created_by=admin.id,
+        updated_by=admin.id,
+    )
+    session.add(storage_directory)
+    session.flush()
+    write_audit_log(
+        session,
+        actor_id=admin.id,
+        action="storage_directory_create",
+        target_type="storage_directory",
+        target_id=storage_directory.id,
+        request=request,
+    )
+    session.commit()
+    session.refresh(storage_directory)
+    return ok(serialize_storage_directory(storage_directory), status_code=201)
+
+
+@router.patch("/storage-directories/{storage_directory_id}")
+def update_storage_directory(
+    storage_directory_id: str,
+    payload: UpdateStorageDirectoryRequest,
+    request: Request,
+    session: Session = Depends(get_db_session),
+    admin: User = Depends(get_current_admin),
+):
+    ensure_managed_storage_mode(request)
+    storage_directory = get_storage_directory_or_404(session, storage_directory_id)
+    next_name = payload.name or storage_directory.name
+    next_absolute_path = storage_directory.absolute_path
+    if payload.absolute_path is not None:
+        try:
+            next_absolute_path = str(validate_absolute_path(payload.absolute_path))
+        except ValueError as exc:
+            raise ApiError(400, "INVALID_ABSOLUTE_PATH", str(exc)) from exc
+        existing = session.scalar(
+            select(StorageDirectory).where(
+                StorageDirectory.absolute_path == next_absolute_path,
+                StorageDirectory.id != storage_directory.id,
+            )
+        )
+        if existing:
+            raise ApiError(409, "STORAGE_PATH_CONFLICT", "Storage path already exists.")
+
+    path_changed = next_absolute_path != storage_directory.absolute_path
+    check_result = check_storage_directory(next_absolute_path) if path_changed else None
+    if path_changed and storage_directory_has_persisted_files(session, storage_directory):
+        if storage_directory.is_current:
+            storage_directory.is_current = False
+        replacement = StorageDirectory(
+            name=next_name,
+            absolute_path=next_absolute_path,
+            status="active",
+            is_current=True,
+            is_writable=bool(check_result["is_writable"]) if check_result else storage_directory.is_writable,
+            last_check_at=datetime.now(UTC),
+            last_error=check_result["last_error"] if check_result else storage_directory.last_error,
+            created_by=admin.id,
+            updated_by=admin.id,
+        )
+        session.add(replacement)
+        session.flush()
+        write_audit_log(
+            session,
+            actor_id=admin.id,
+            action="storage_directory_switch",
+            target_type="storage_directory",
+            target_id=replacement.id,
+            extra={"source_id": storage_directory.id, "switched": True},
+            request=request,
+        )
+        session.commit()
+        session.refresh(replacement)
+        return ok(serialize_storage_directory(replacement, switched=True))
+
+    storage_directory.name = next_name
+    storage_directory.absolute_path = next_absolute_path
+    if check_result:
+        storage_directory.is_writable = bool(check_result["is_writable"])
+        storage_directory.last_error = check_result["last_error"]
+        storage_directory.last_check_at = datetime.now(UTC)
+    storage_directory.updated_by = admin.id
+    write_audit_log(
+        session,
+        actor_id=admin.id,
+        action="storage_directory_update",
+        target_type="storage_directory",
+        target_id=storage_directory.id,
+        extra={"switched": False},
+        request=request,
+    )
+    session.commit()
+    session.refresh(storage_directory)
+    return ok(serialize_storage_directory(storage_directory, switched=False))
+
+
+@router.post("/storage-directories/{storage_directory_id}/activate")
+def activate_storage_directory(
+    storage_directory_id: str,
+    request: Request,
+    session: Session = Depends(get_db_session),
+    admin: User = Depends(get_current_admin),
+):
+    ensure_managed_storage_mode(request)
+    storage_directory = get_storage_directory_or_404(session, storage_directory_id)
+    for item in session.scalars(select(StorageDirectory)).all():
+        item.is_current = item.id == storage_directory.id
+        item.updated_by = admin.id
+    storage_directory.status = "active"
+    write_audit_log(
+        session,
+        actor_id=admin.id,
+        action="storage_directory_activate",
+        target_type="storage_directory",
+        target_id=storage_directory.id,
+        request=request,
+    )
+    session.commit()
+    session.refresh(storage_directory)
+    return ok(serialize_storage_directory(storage_directory))
+
+
+@router.post("/storage-directories/{storage_directory_id}/check")
+def check_storage_directory_endpoint(
+    storage_directory_id: str,
+    request: Request,
+    session: Session = Depends(get_db_session),
+    admin: User = Depends(get_current_admin),
+):
+    ensure_managed_storage_mode(request)
+    storage_directory = get_storage_directory_or_404(session, storage_directory_id)
+    check_result = check_storage_directory(storage_directory.absolute_path)
+    storage_directory.is_writable = bool(check_result["is_writable"])
+    storage_directory.last_error = check_result["last_error"]
+    storage_directory.last_check_at = datetime.now(UTC)
+    storage_directory.updated_by = admin.id
+    write_audit_log(
+        session,
+        actor_id=admin.id,
+        action="storage_directory_check",
+        target_type="storage_directory",
+        target_id=storage_directory.id,
+        request=request,
+    )
+    session.commit()
+    session.refresh(storage_directory)
+    return ok(serialize_storage_directory(storage_directory))
+
+
+@router.post("/storage-directories/{storage_directory_id}/disable")
+def disable_storage_directory(
+    storage_directory_id: str,
+    request: Request,
+    session: Session = Depends(get_db_session),
+    admin: User = Depends(get_current_admin),
+):
+    ensure_managed_storage_mode(request)
+    storage_directory = get_storage_directory_or_404(session, storage_directory_id)
+    if storage_directory.is_current:
+        raise ApiError(409, "STORAGE_DIRECTORY_IN_USE", "Current storage directory cannot be disabled.")
+    storage_directory.status = "disabled"
+    storage_directory.updated_by = admin.id
+    write_audit_log(
+        session,
+        actor_id=admin.id,
+        action="storage_directory_disable",
+        target_type="storage_directory",
+        target_id=storage_directory.id,
+        request=request,
+    )
+    session.commit()
+    session.refresh(storage_directory)
+    return ok(serialize_storage_directory(storage_directory))
 
 
 @router.post("/users", status_code=201)

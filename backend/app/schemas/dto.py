@@ -25,6 +25,16 @@ class ResetPasswordRequest(BaseModel):
     new_password: str = Field(min_length=8)
 
 
+class CreateStorageDirectoryRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+    absolute_path: str = Field(min_length=1)
+
+
+class UpdateStorageDirectoryRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    absolute_path: str | None = Field(default=None, min_length=1)
+
+
 class DirectoryCreateRequest(BaseModel):
     parent_id: str | None = None
     name: str = Field(min_length=1, max_length=255)

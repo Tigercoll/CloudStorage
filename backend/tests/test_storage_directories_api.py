@@ -6,11 +6,11 @@ from app.services.storage_directories import (
 )
 
 
-def test_admin_can_create_storage_directory(client, auth_headers, tmp_path):
-    response = client.post(
+def test_admin_can_create_storage_directory(managed_client, managed_auth_headers, tmp_path):
+    response = managed_client.post(
         "/api/v1/admin/storage-directories",
         json={"name": "本地盘A", "absolute_path": str(tmp_path / "disk-a")},
-        headers=auth_headers,
+        headers=managed_auth_headers,
     )
     assert response.status_code == 201
     payload = response.json()["data"]
@@ -18,11 +18,11 @@ def test_admin_can_create_storage_directory(client, auth_headers, tmp_path):
     assert payload["is_current"] is True
 
 
-def test_relative_path_is_rejected(client, auth_headers):
-    response = client.post(
+def test_relative_path_is_rejected(managed_client, managed_auth_headers):
+    response = managed_client.post(
         "/api/v1/admin/storage-directories",
         json={"name": "bad", "absolute_path": "relative/path"},
-        headers=auth_headers,
+        headers=managed_auth_headers,
     )
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "INVALID_ABSOLUTE_PATH"
@@ -74,24 +74,81 @@ def test_get_storage_provider_for_directory_uses_directory_absolute_path(tmp_pat
     assert (tmp_path / "disk-a" / "uploads").exists()
 
 
-def test_used_storage_directory_patch_creates_replacement_record(client, auth_headers, tmp_path):
-    create_storage_response = client.post(
+def test_admin_can_list_activate_check_and_disable_storage_directories(
+    managed_client,
+    managed_auth_headers,
+    tmp_path,
+):
+    disk_a = tmp_path / "disk-a"
+    disk_b = tmp_path / "disk-b"
+
+    create_a_response = managed_client.post(
+        "/api/v1/admin/storage-directories",
+        json={"name": "目录A", "absolute_path": str(disk_a)},
+        headers=managed_auth_headers,
+    )
+    assert create_a_response.status_code == 201
+    directory_a_id = create_a_response.json()["data"]["id"]
+
+    create_b_response = managed_client.post(
+        "/api/v1/admin/storage-directories",
+        json={"name": "目录B", "absolute_path": str(disk_b)},
+        headers=managed_auth_headers,
+    )
+    assert create_b_response.status_code == 201
+    directory_b_id = create_b_response.json()["data"]["id"]
+
+    list_response = managed_client.get(
+        "/api/v1/admin/storage-directories",
+        headers=managed_auth_headers,
+    )
+    assert list_response.status_code == 200
+    assert len(list_response.json()["data"]) == 2
+
+    activate_response = managed_client.post(
+        f"/api/v1/admin/storage-directories/{directory_b_id}/activate",
+        headers=managed_auth_headers,
+    )
+    assert activate_response.status_code == 200
+    assert activate_response.json()["data"]["is_current"] is True
+
+    check_response = managed_client.post(
+        f"/api/v1/admin/storage-directories/{directory_b_id}/check",
+        headers=managed_auth_headers,
+    )
+    assert check_response.status_code == 200
+    assert check_response.json()["data"]["is_writable"] is True
+
+    disable_response = managed_client.post(
+        f"/api/v1/admin/storage-directories/{directory_a_id}/disable",
+        headers=managed_auth_headers,
+    )
+    assert disable_response.status_code == 200
+    assert disable_response.json()["data"]["status"] == "disabled"
+
+
+def test_used_storage_directory_patch_creates_replacement_record(
+    managed_client,
+    managed_auth_headers,
+    tmp_path,
+):
+    create_storage_response = managed_client.post(
         "/api/v1/admin/storage-directories",
         json={"name": "旧目录", "absolute_path": str(tmp_path / "disk-a")},
-        headers=auth_headers,
+        headers=managed_auth_headers,
     )
     assert create_storage_response.status_code == 201
     storage_directory_id = create_storage_response.json()["data"]["id"]
 
-    create_directory_response = client.post(
+    create_directory_response = managed_client.post(
         "/api/v1/directories",
         json={"parent_id": None, "name": "managed-storage"},
-        headers=auth_headers,
+        headers=managed_auth_headers,
     )
     assert create_directory_response.status_code == 201
     directory_id = create_directory_response.json()["data"]["id"]
 
-    create_upload_session_response = client.post(
+    create_upload_session_response = managed_client.post(
         "/api/v1/upload-sessions",
         json={
             "directory_id": directory_id,
@@ -102,29 +159,29 @@ def test_used_storage_directory_patch_creates_replacement_record(client, auth_he
             "total_parts": 1,
             "sha256": None,
         },
-        headers=auth_headers,
+        headers=managed_auth_headers,
     )
     assert create_upload_session_response.status_code == 201
     upload_session_id = create_upload_session_response.json()["data"]["upload_session_id"]
 
-    upload_part_response = client.put(
+    upload_part_response = managed_client.put(
         f"/api/v1/upload-sessions/{upload_session_id}/parts/1",
         content=b"pdf-data",
-        headers={**auth_headers, "Content-Type": "application/octet-stream"},
+        headers={**managed_auth_headers, "Content-Type": "application/octet-stream"},
     )
     assert upload_part_response.status_code == 204
 
-    complete_upload_response = client.post(
+    complete_upload_response = managed_client.post(
         f"/api/v1/upload-sessions/{upload_session_id}/complete",
         json={"sha256": None},
-        headers=auth_headers,
+        headers=managed_auth_headers,
     )
     assert complete_upload_response.status_code == 201
 
-    patch_response = client.patch(
+    patch_response = managed_client.patch(
         f"/api/v1/admin/storage-directories/{storage_directory_id}",
         json={"name": "新目录", "absolute_path": str(tmp_path / "disk-b")},
-        headers=auth_headers,
+        headers=managed_auth_headers,
     )
     assert patch_response.status_code == 200
     assert patch_response.json()["data"]["switched"] is True

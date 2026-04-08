@@ -28,6 +28,11 @@ from app.services.permissions import (
     require_directory_permission,
     resolve_directory_permissions,
 )
+from app.services.storage_directories import (
+    get_current_storage_directory,
+    get_storage_provider_by_id,
+    get_storage_provider_for_directory,
+)
 from app.tasks.preview import enqueue_preview
 
 router = APIRouter(tags=["files"])
@@ -39,6 +44,30 @@ def get_runtime_settings(request: Request):
 
 def get_storage(request: Request):
     return request.app.state.storage
+
+
+def get_current_managed_storage_directory(session: Session):
+    current_storage_directory = get_current_storage_directory(session)
+    if current_storage_directory is None:
+        raise ApiError(
+            409,
+            "STORAGE_DIRECTORY_NOT_CONFIGURED",
+            "????????????????",
+        )
+    return current_storage_directory
+
+
+def resolve_upload_storage(request: Request, session: Session, storage_directory_id: str | None = None):
+    fixed_storage = get_storage(request)
+    if fixed_storage is not None:
+        return fixed_storage
+
+    provider = get_storage_provider_by_id(session, storage_directory_id)
+    if provider is not None:
+        return provider
+
+    current_storage_directory = get_current_managed_storage_directory(session)
+    return get_storage_provider_for_directory(current_storage_directory)
 
 
 def serialize_file(file: File, permissions: dict[str, bool] | None = None) -> dict:
@@ -67,8 +96,12 @@ def create_upload_session(
     directory = get_directory_or_404(session, payload.directory_id)
     require_directory_permission(session, user, directory, "can_upload")
     ensure_unique_file_name(session, payload.directory_id, payload.original_name)
+    current_storage_directory = None
+    if request.app.state.storage_mode == "managed_local":
+        current_storage_directory = get_current_managed_storage_directory(session)
     upload_session = UploadSession(
         directory_id=payload.directory_id,
+        storage_directory_id=current_storage_directory.id if current_storage_directory else None,
         original_name=payload.original_name,
         extension=split_extension(payload.original_name),
         mime_type=payload.mime_type,
@@ -110,12 +143,12 @@ async def upload_part(
     session: Session = Depends(get_db_session),
     user: User = Depends(get_current_user),
 ):
-    storage = get_storage(request)
     upload_session = session.get(UploadSession, session_id)
     if not upload_session or upload_session.status in {"completed", "aborted", "expired"}:
         raise ApiError(404, "UPLOAD_SESSION_NOT_FOUND", "上传会话不存在或不可用")
     directory = get_directory_or_404(session, upload_session.directory_id)
     require_directory_permission(session, user, directory, "can_upload")
+    storage = resolve_upload_storage(request, session, upload_session.storage_directory_id)
     content = await request.body()
     temp_storage_key = storage.save_part(upload_session.id, part_number, content)
     existing = session.scalar(
@@ -181,12 +214,12 @@ def complete_upload_session(
     user: User = Depends(get_current_user),
 ):
     settings = get_runtime_settings(request)
-    storage = get_storage(request)
     upload_session = session.get(UploadSession, session_id)
     if not upload_session:
         raise ApiError(404, "UPLOAD_SESSION_NOT_FOUND", "上传会话不存在")
     directory = get_directory_or_404(session, upload_session.directory_id)
     require_directory_permission(session, user, directory, "can_upload")
+    storage = resolve_upload_storage(request, session, upload_session.storage_directory_id)
     parts = session.scalars(
         select(UploadPart).where(UploadPart.upload_session_id == upload_session.id)
     ).all()

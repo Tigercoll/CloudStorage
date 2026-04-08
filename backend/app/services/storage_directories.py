@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.models import File, StorageDirectory
@@ -57,10 +57,28 @@ def get_storage_provider_for_directory(storage_directory: StorageDirectory) -> L
     return ensure_storage_subdirs(storage_directory.absolute_path)
 
 
-def storage_directory_has_persisted_files(session: Session, storage_directory_id: str) -> bool:
+def get_storage_provider_by_id(
+    session: Session,
+    storage_directory_id: str | None,
+) -> LocalStorageProvider | None:
+    if not storage_directory_id:
+        return None
+    storage_directory = session.get(StorageDirectory, storage_directory_id)
+    if not storage_directory:
+        return None
+    return get_storage_provider_for_directory(storage_directory)
+
+
+def storage_directory_has_persisted_files(
+    session: Session,
+    storage_directory: StorageDirectory,
+) -> bool:
+    filters = [File.storage_directory_id == storage_directory.id]
+    if storage_directory.is_current:
+        filters.append(File.storage_directory_id.is_(None))
     return (
         session.scalar(
-            select(File.id).where(File.storage_directory_id == storage_directory_id).limit(1)
+            select(File.id).where(or_(*filters)).limit(1)
         )
         is not None
     )
