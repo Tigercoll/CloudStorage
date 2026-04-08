@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { ConfigProvider, Result } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import { useMemo } from 'react';
@@ -7,8 +7,37 @@ import { Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react
 import { LoginPage } from '../features/auth/LoginPage';
 import { useAuth } from '../features/auth/AuthContext';
 import { LogsPage, PermissionsPage, RecycleBinPage, UsersPage } from '../features/admin/AdminPages';
-import { AdminShell, FileCenterPage, UserShell } from '../features/files/FileCenterPage';
+import { AdminShell } from '../features/admin/AdminShell';
+import { StorageManagementPage } from '../features/admin/StorageManagementPage';
+import { FileCenterPage, UserShell } from '../features/files/FileCenterPage';
 import { PreviewPage } from '../features/files/PreviewPage';
+import { apiClient } from '../shared/api/client';
+
+function parseManagedStorageMode(payload: unknown): boolean {
+  if (Array.isArray(payload)) {
+    return true;
+  }
+
+  if (payload && typeof payload === 'object') {
+    const value = payload as { storage_backend_mode?: unknown; directories?: unknown };
+    if (value.storage_backend_mode === 'managed_local') {
+      return true;
+    }
+    if (Array.isArray(value.directories)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function getApiErrorCode(error: unknown): string | undefined {
+  if (typeof error !== 'object' || error === null || !('response' in error)) {
+    return undefined;
+  }
+
+  return (error as { response?: { data?: { error?: { code?: string } } } }).response?.data?.error?.code;
+}
 
 function AuthenticatedFileLayout() {
   const auth = useAuth();
@@ -30,6 +59,23 @@ function AuthenticatedFileLayout() {
 function AdminLayout() {
   const auth = useAuth();
   const navigate = useNavigate();
+  const storageModeQuery = useQuery({
+    queryKey: ['admin-storage-mode'],
+    enabled: auth.isAdmin,
+    retry: false,
+    staleTime: 60_000,
+    queryFn: async () => {
+      try {
+        const response = await apiClient.get('/api/v1/admin/storage-directories');
+        return parseManagedStorageMode(response.data?.data);
+      } catch (error) {
+        if (getApiErrorCode(error) === 'STORAGE_MODE_DISABLED') {
+          return false;
+        }
+        throw error;
+      }
+    },
+  });
 
   if (!auth.isAdmin) {
     return <Result status="403" title="403" subTitle="你无权访问管理后台。" />;
@@ -43,6 +89,7 @@ function AdminLayout() {
         auth.logout();
         navigate('/login');
       }}
+      showStorageManagement={storageModeQuery.data ?? false}
     >
       <Outlet />
     </AdminShell>
@@ -77,6 +124,7 @@ function AppRoutes() {
           <Route path="permissions" element={<PermissionsPage />} />
           <Route path="logs" element={<LogsPage />} />
           <Route path="recycle-bin" element={<RecycleBinPage />} />
+          <Route path="storage-directories" element={<StorageManagementPage />} />
         </Route>
       </Route>
       <Route path="*" element={<Navigate to={auth.isAuthenticated ? '/app/files' : '/login'} replace />} />

@@ -20,4 +20,20 @@ apiClient.interceptors.request.use((config) => {
   return config;
 });
 
-export { apiClient };
+function getApiErrorCode(error: unknown): string | undefined {
+  if (typeof error !== 'object' || error === null || !('response' in error)) {
+    return undefined;
+  }
+
+  return (error as { response?: { data?: { error?: { code?: string } } } }).response?.data?.error?.code;
+}
+
+function getApiErrorMessage(error: unknown): string | undefined {
+  if (typeof error !== 'object' || error === null || !('response' in error)) {
+    return undefined;
+  }
+
+  return (error as { response?: { data?: { error?: { message?: string } } } }).response?.data?.error?.message;
+}
+
+export { apiClient, getApiErrorCode, getApiErrorMessage };
