@@ -1,105 +1,201 @@
-# CloudStorage
+# CloudStorage 团队协作网盘系统
 
-CloudStorage is a collaborative document cloud for internal teams. This repository contains a React frontend, a FastAPI backend, and Docker Compose deployment for PostgreSQL, Redis, Celery, and Nginx.
+CloudStorage 是面向 50–300 人企业内网的前后端分离网盘，聚焦管理员建号、目录级权限、Office/PDF 在线预览、审计日志和回收站。项目核心能力包括：
 
-## 中文快速入口
+- 系统管理员可创建成员并下发目录权限。
+- 目录即权限边界，权限可继承到子目录与文件。
+- 文件支持上传、下载、标签、软删除与回收站；Office 文档通过 LibreOffice + Celery 异步转 PDF。
+- 用户端为类网盘界面，管理员端负责用户、权限、日志、回收站与本地存储目录管理。
 
-### 1. 启动命令
-- 运行 `docker compose up --build` 来启动 frontend、backend、worker、postgres 与 redis；backend 会在启动前执行 `alembic upgrade head`。
-- 默认环境变量参考 `.env.example`：`APP_ENV=production`、`STORAGE_BACKEND_MODE=fixed_local`、`SECRET_KEY` 需自定义，`ACCESS_TOKEN_EXPIRE_MINUTES=480`、`STORAGE_ROOT`（默认 `./data/storage`）。
-- Docker Compose 中会挂载 `./data/storage`，确保宿主机目录存在且权限正确。
+---
 
-### 2. 访问与登录
-- 打开浏览器访问 `http://localhost/` 进入文件中心；管理员可通过 `/admin/` 进入管理后台。
-- API 基础路径 `http://localhost/api/v1/`，未登录的请求会返回 `401`。
-- 默认管理员凭据见 `.env.example`：用户名 `admin`、密码 `Admin123!`（建议首次登录后马上修改密码）。
-- 登录接口：`POST /api/v1/auth/login`，请求体示例 `{ "username": "admin", "password": "Admin123!" }`；成功后返回 `access_token`，前端存入 `localStorage`。
+## 1. 系统架构概览
 
-### 3. 存储模式对比
-- `fixed_local`（默认）：由 `STORAGE_ROOT` 指定一个目录（Docker 中为 `./data/storage`），所有文件读写都在这个目录完成；服务账号必须具备读写权限。
-- `managed_local`：管理员在管理后台 `/admin/storage-directories` 里手动注册多个本地目录，页面只显示“目录名称”，但实际内部关联的是绝对路径；还要为其中一个目录设置“当前”状态，普通成员才可上传。
-- 若设置了 `STORAGE_BACKEND_MODE=managed_local`，但还没有配置“当前”目录，文件中心会提示“请先在管理后台配置本地存储目录”，上传按钮保持禁用。
-- 详尽操作步骤与管理员界面说明请参考：[docs/usage/quickstart-zh.md](docs/usage/quickstart-zh.md)。
+```mermaid
+flowchart LR
+    Browser[浏览器 / 用户端]
+    Web[Web 服务（Nginx + 静态前端）]
+    Backend[FastAPI + Uvicorn 后端]
+    Worker[Celery 转码 Worker]
+    Redis[(Redis 7)]
+    Postgres[(PostgreSQL 16)]
+    Storage[(本地文件存储)]
 
-### 4. 管理后台提示
-- 系统管理员拥有 `system_admin` 角色，可在 Admin Console 完成用户建号、目录授权、操作日志和回收站恢复。
-- 在“存储目录”页面新增项时，填写目录名称、可读写的绝对路径、所属机器（可选）与描述，确保服务进程对路径拥有权限。
-- 新增目录后点击“设为当前”才能被上传使用；非当前目录不会对普通成员可见。
-- 如果某个物理路径失效，先在配置页将其禁用或删除，再配置新的路径。
-
-### 5. 快速验收链路
-- 登录管理员，进入文件中心，确认可以看到目录树及文件列表。
-- 创建目录或选中已有目录，点击上传按钮，选择文档并完成上传；后台会异步生成 PDF 预览。
-- 点击某个 Office/PDF 文件，访问 `GET /api/v1/files/{file_id}/preview` 查看状态；成功后通过 `GET /preview/content` 返回 PDF 流。
-- 点击下载按钮（`GET /api/v1/files/{file_id}/download`）确认文件可顺利传输。
-- 删除文件后它会进入回收站，管理员可在 `GET /admin/recycle-bin` 页面恢复或彻底删除（彻底删除会同时清理原件和预览 PDF）。
-- 其他操作（重命名、移动、标签、权限配置）可参考管理后台页面。详细验收步骤请查看：[docs/usage/quickstart-zh.md](docs/usage/quickstart-zh.md)。
-
-## Stack
-- Frontend: React, TypeScript, Vite, Ant Design, TanStack Query
-- Backend: FastAPI, SQLAlchemy, JWT auth, Celery workers
-- Infra: PostgreSQL 16, Redis 7, Docker Compose, Nginx
-
-## Local development
-
-### Backend
-```bash
-cd backend
-python -m venv .venv
-.venv\Scripts\activate
-pip install -e .[dev]
-alembic upgrade head
-pytest tests -q
-uvicorn app.main:app --reload
+    Browser --> Web
+    Web --> Backend
+    Backend --> Postgres
+    Backend --> Redis
+    Backend --> Storage
+    Worker --> Redis
+    Worker --> Storage
 ```
 
-### Frontend
-```bash
-cd frontend
-npm install
-npm test
-npm run dev
+## 2. 仓库与文档结构
+
+```
+.
+├── backend/
+├── frontend/
+├── docs/
+│   ├── deployment/
+│   ├── usage/
+│   └── plans/
+├── ops/
+│   ├── docker/
+│   └── nginx/
+├── scripts/
+├── data/
+├── docker-compose.yml
+├── .env.example
+└── README.md
 ```
 
-## Docker
-```bash
-docker compose up --build
+- `scripts/`：一键启动 Docker、初始化本地开发环境的 PowerShell / Bash 脚本。
+- `docs/deployment/`：部署说明。
+- `docs/usage/`：快速入门与常见操作说明。
+- `docs/plans/`：本项目设计、计划与实现记录。
+
+---
+
+## 3. 快速启动
+
+### 3.1 Docker Compose 模式（推荐）
+
+1. 复制环境变量模板：
+   ```bash
+   cp .env.example .env
+   ```
+2. 按需调整 `.env` 中的 `SECRET_KEY`、`INITIAL_ADMIN_PASSWORD`、`STORAGE_ROOT` 等配置。
+3. 运行一键启动脚本（脚本会自动创建 `data/storage`）：
+   ```powershell
+   .\scripts\docker-up.ps1
+   ```
+   ```bash
+   bash ./scripts/docker-up.sh
+   ```
+4. 脚本会构建并拉起 `web`（内置 Nginx）、`backend`、`worker`、`postgres`、`redis`。
+5. 启动完成后访问：
+   - 用户端：`http://localhost/`
+   - 管理后台：`http://localhost/admin/users`
+   - API 基准：`http://localhost/api/v1/`
+
+```mermaid
+flowchart TD
+    A[复制 .env] --> B[调整环境变量]
+    B --> C[运行 docker-up 脚本]
+    C --> D[自动创建 data/storage]
+    D --> E[启动 web/backend/worker/postgres/redis]
+    E --> F[访问用户端与管理后台]
 ```
 
-The backend container runs `alembic upgrade head` before starting Uvicorn.
-Docker Compose defaults to `fixed_local` storage mode and mounts `./data/storage` into containers.
+6. 健康检查：
+   ```bash
+   docker compose exec backend python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/health').read().decode())"
+   ```
+   返回 `{"data":{"status":"ok"},"meta":{}}` 表示服务正常。
+7. 默认管理员账号为 `admin`，密码来自 `.env` 中的 `INITIAL_ADMIN_PASSWORD`。
 
-## Storage modes
-- `fixed_local` (default): backend reads/writes files under `STORAGE_ROOT`.
-- `managed_local`: storage roots are managed by system admin in Admin Console (`/admin/storage-directories`).
+### 3.2 本地开发 / 非 Docker 部署
 
-### Non-Docker deployment with managed local storage
-1. Set `STORAGE_BACKEND_MODE=managed_local`.
-2. Start backend/worker services.
-3. Login as system admin and open Admin Console > Storage Management.
-4. Create a local storage directory with an absolute path and set it as current.
-5. After at least one current directory exists, upload in File Center becomes available for admins.
+1. 安装本地依赖：
+   ```powershell
+   .\scripts\dev-install.ps1
+   ```
+   ```bash
+   bash ./scripts/dev-install.sh
+   ```
+2. 启动依赖服务：自行准备 PostgreSQL、Redis、LibreOffice。
+3. 启动后端：
+   ```powershell
+   cd backend
+   .venv\Scripts\activate
+   alembic upgrade head
+   uvicorn app.main:app --host 0.0.0.0 --port 8000
+   ```
+4. 启动 Worker：
+   ```powershell
+   celery -A app.tasks.celery_app worker --loglevel=info --concurrency=2
+   ```
+5. 启动前端：
+   ```bash
+   cd frontend
+   npm run dev
+   ```
+6. **如果不是 Docker 部署，系统管理员必须先在磁盘上创建 `STORAGE_ROOT` 对应的绝对路径，并建立 `originals/`、`previews/`、`uploads/` 子目录。** 管理界面默认只展示目录名称，实际路径可在 `.env` 或“存储管理”页面调整。
 
-Notes:
-- The service account must have read/write permission on configured absolute paths.
-- In `managed_local` mode, `STORAGE_ROOT` is not used for runtime writes.
+---
 
-Default admin credentials come from `.env.example`:
-- username: `admin`
-- password: `Admin123!`
+## 4. 一键脚本说明
 
-## Implemented backend endpoints
-- `/api/v1/auth/*`
-- `/api/v1/admin/users`
-- `/api/v1/admin/roles`
-- `/api/v1/admin/logs`
-- `/api/v1/admin/recycle-bin`
-- `/api/v1/directories/*`
-- `/api/v1/upload-sessions/*`
-- `/api/v1/files/*`
-- `/api/v1/search`
+| 脚本 | 作用 | 用法 |
+| --- | --- | --- |
+| `./scripts/docker-up.ps1` | Windows 下启动 Docker Compose，并确保 `data/storage` 已创建 | `./scripts/docker-up.ps1` |
+| `bash ./scripts/docker-up.sh` | Linux / macOS / Git Bash 下启动 Docker Compose | `bash ./scripts/docker-up.sh` |
+| `./scripts/dev-install.ps1` | Windows 下初始化后端虚拟环境并安装前后端依赖 | `./scripts/dev-install.ps1` |
+| `bash ./scripts/dev-install.sh` | Linux / macOS / Git Bash 下初始化本地开发依赖 | `bash ./scripts/dev-install.sh` |
 
-## Frontend capabilities (MVP)
-- File center: folder create, upload, search, preview, download, rename, move, delete
-- Preview page: state-aware preview, polling for conversion status, retry action for failed jobs
-- Admin console: user management, directory grants, log filtering, recycle restore/purge
+> 提示：PowerShell 实际执行时请使用 `.\scripts\...` 前缀；表格中统一写成 `./scripts/...` 便于跨平台阅读。
+
+---
+
+## 5. 存储模式说明
+
+| 模式 | 描述 | 管理员要求 |
+| --- | --- | --- |
+| `fixed_local`（默认） | 使用项目目录下的固定存储根目录；Docker 默认挂载 `./data/storage -> /data/storage` | 确保 `STORAGE_ROOT` 可读写 |
+| `managed_local` | 管理员可在 `/admin/storage-directories` 新增多个本地存储目录，界面只展示目录名称 | 必须先在宿主机上手动创建绝对路径，再到后台登记并启用 |
+
+**额外约束：**
+- 非 Docker 部署必须由系统管理员先创建物理目录，否则上传、预览、回收站文件无法落盘。
+- `managed_local` 模式下，成员端只看到目录名称，不直接暴露绝对路径。
+- 新增或切换存储目录后，建议先在管理后台执行“检查路径”再开放给成员使用。
+
+---
+
+## 6. 关键环境变量
+
+| 变量 | 说明 | 示例 / 默认值 |
+| --- | --- | --- |
+| `APP_ENV` | 运行环境 | `development` |
+| `SECRET_KEY` | JWT 秘钥，生产环境必须修改 | `change-this-secret-key-at-least-32-characters` |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | Token 过期时间（分钟） | `480` |
+| `DATABASE_URL` | PostgreSQL 连接串 | `postgresql+psycopg://cloudstorage:cloudstorage@postgres:5432/cloudstorage` |
+| `REDIS_URL` | Redis 连接串 | `redis://redis:6379/0` |
+| `INITIAL_ADMIN_USERNAME` | 初始管理员账号 | `admin` |
+| `INITIAL_ADMIN_PASSWORD` | 初始管理员密码 | `Admin123!` |
+| `STORAGE_BACKEND_MODE` | 存储模式 | `fixed_local` |
+| `STORAGE_ROOT` | 文件存储根目录 | `/data/storage` |
+| `MAX_UPLOAD_SIZE_MB` | 最大上传体积 | `2048` |
+| `PREVIEW_MAX_SIZE_MB` | 最大可预览 Office 文件大小 | `200` |
+| `UPLOAD_SESSION_TTL_HOURS` | 上传会话有效期 | `24` |
+| `VITE_API_BASE_URL` | 前端 API Base URL | 留空表示同域相对路径 |
+
+---
+
+## 7. 常用入口
+
+- 用户端：`http://localhost/`
+- 管理后台：`http://localhost/admin/users`
+- 目录授权：`http://localhost/admin/permissions`
+- 操作日志：`http://localhost/admin/logs`
+- 回收站：`http://localhost/admin/recycle-bin`
+- 存储管理：`http://localhost/admin/storage-directories`
+- 健康检查：`GET /health`
+
+---
+
+## 8. 常见问题
+
+1. **上传按钮不可用**：确认当前目录有 `can_upload` 权限；若使用 `managed_local`，还需确认管理员已启用当前存储目录。
+2. **Office 预览一直处理中**：检查 `worker`、Redis 与 LibreOffice 是否运行正常。
+3. **文件上传后无法预览**：只支持 `pdf/doc/docx/xls/xlsx/ppt/pptx`，且 Office 文件大小不能超过 `PREVIEW_MAX_SIZE_MB`。
+4. **回收站恢复失败**：若原父目录已不存在，会返回 `409 PARENT_NOT_FOUND`。
+5. **非 Docker 部署没有存储目录**：先由系统管理员创建物理目录，再到 `/admin/storage-directories` 中登记或切换。
+
+---
+
+## 9. 相关文档
+
+- [部署说明](docs/deployment/deployment-zh.md)
+- [快速入门](docs/usage/quickstart-zh.md)
+- [项目总计划](plan.md)

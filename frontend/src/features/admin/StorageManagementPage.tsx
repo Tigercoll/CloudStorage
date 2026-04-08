@@ -1,4 +1,4 @@
-import { CheckCircleOutlined, DatabaseOutlined, PlusOutlined, ReloadOutlined, StopOutlined } from '@ant-design/icons';
+﻿import { CheckCircleOutlined, DatabaseOutlined, PlusOutlined, ReloadOutlined, StopOutlined } from '@ant-design/icons';
 import { Alert, Button, Empty, Form, Input, Modal, Popconfirm, Space, Table, Tag, Typography, message } from 'antd';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import dayjs from 'dayjs';
@@ -200,47 +200,108 @@ export function StorageManagementPage() {
     return { total, active, disabled, writable };
   }, [storageState.directories]);
 
+  const openEditor = (row: StorageDirectoryRow) => {
+    setEditingRow(row);
+    editForm.setFieldsValue({ name: row.name, absolute_path: row.absolute_path });
+    setEditOpen(true);
+  };
+
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       {messageContext}
       <EnterprisePageHeader
-        eyebrow="存储目录"
+        eyebrow="存储管理"
         title="本地存储目录"
-        subtitle="管理本地存储目录，支持新增、编辑、切换当前目录与可写性检测。"
-        tags={<><Tag color="blue">managed_local</Tag><Tag color="cyan">本地目录</Tag></>}
+        subtitle="管理非 Docker 部署下的本地存储目录，支持创建、检测、切换当前目录与禁用旧目录。界面主展示目录名，绝对路径仅在新增或编辑弹窗中维护。"
+        tags={
+          <>
+            <Tag color={isManagedMode ? 'blue' : 'default'}>{storageState.storageBackendMode}</Tag>
+            <Tag color="cyan">本地目录</Tag>
+          </>
+        }
         extra={
           <Space wrap>
-            <Button icon={<ReloadOutlined />} onClick={() => void refreshDirectories()}>刷新</Button>
-            <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)} disabled={!isManagedMode}>新增目录</Button>
+            <Button icon={<ReloadOutlined />} onClick={() => void refreshDirectories()}>
+              刷新
+            </Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)} disabled={!isManagedMode}>
+              新增目录
+            </Button>
           </Space>
         }
       />
-      <EnterpriseMetricGrid items={[
-        { label: '目录总数', value: String(metrics.total), hint: '已登记的存储目录', accent: 'rgba(21,94,239,0.10)' },
-        { label: '启用目录', value: String(metrics.active), hint: '可作为存储目标', accent: 'rgba(15,159,110,0.08)' },
-        { label: '禁用目录', value: String(metrics.disabled), hint: '仅保留历史绑定', accent: 'rgba(148,163,184,0.12)' },
-        { label: '可写目录', value: String(metrics.writable), hint: '最近检测结果可写', accent: 'rgba(56,189,248,0.14)' },
-      ]} />
+
+      <EnterpriseMetricGrid
+        items={[
+          { label: '目录总数', value: String(metrics.total), hint: '已登记的本地存储目录', accent: 'rgba(21,94,239,0.10)' },
+          { label: '启用目录', value: String(metrics.active), hint: '可用于接收上传', accent: 'rgba(15,159,110,0.08)' },
+          { label: '禁用目录', value: String(metrics.disabled), hint: '仅保留历史绑定关系', accent: 'rgba(148,163,184,0.12)' },
+          { label: '可写目录', value: String(metrics.writable), hint: '最近检测结果可写', accent: 'rgba(56,189,248,0.14)' },
+        ]}
+      />
+
       {!isManagedMode ? (
-        <Alert type="info" showIcon message="当前运行模式为 fixed_local，暂不支持后台存储目录管理。" />
+        <Alert
+          type="info"
+          showIcon
+          message="当前运行模式为 fixed_local"
+          description="此模式由服务端直接使用固定存储根目录，后台无需配置本地存储目录。"
+        />
       ) : null}
+
       {isManagedMode && !storageState.hasCurrentDirectory ? (
-        <Alert type="warning" showIcon message="尚未配置当前生效目录" description="请先新增目录并设为当前目录，否则上传功能将不可用。" />
+        <Alert
+          type="warning"
+          showIcon
+          message="尚未配置当前生效目录"
+          description="请先新增目录并设为当前目录，否则上传功能将不可用。"
+        />
       ) : null}
+
       <EnterpriseSection
         title="目录列表"
-        description="仅显示目录名称，绝对路径可在新增或编辑弹窗中维护。"
+        description="页面主要展示目录名称和状态信息；绝对路径仅在新增或编辑弹窗中查看与维护。"
         extra={<Typography.Text type="secondary">当前模式：{storageState.storageBackendMode}</Typography.Text>}
       >
-        {storageQuery.isError ? <Alert type="error" showIcon message="存储目录加载失败，请稍后重试。" style={{ marginBottom: 16 }} /> : null}
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message="建议优先使用目录名称来识别存储空间"
+          description="当目录已被文件绑定后，系统会继续沿用其原始存储位置，切换当前目录不会影响历史文件访问。"
+        />
+
+        {storageQuery.isError ? (
+          <Alert type="error" showIcon message="存储目录加载失败，请稍后重试。" style={{ marginBottom: 16 }} />
+        ) : null}
+
         <Table
           rowKey="id"
           loading={storageQuery.isLoading}
           dataSource={storageState.directories}
           locale={{ emptyText: <Empty description="暂无存储目录" image={Empty.PRESENTED_IMAGE_SIMPLE} /> }}
-          scroll={{ x: 1100 }}
+          scroll={{ x: 1200 }}
           columns={[
-            { title: '目录', dataIndex: 'name' },
+            {
+              title: '目录名称',
+              dataIndex: 'name',
+              render: (name: string, row: StorageDirectoryRow) => (
+                <Space direction="vertical" size={2}>
+                  <Typography.Text strong>{name}</Typography.Text>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    已关联文件：{row.used_file_count ?? 0}
+                  </Typography.Text>
+                  <Button
+                    type="link"
+                    size="small"
+                    style={{ padding: 0, width: 'fit-content' }}
+                    onClick={() => openEditor(row)}
+                  >
+                    编辑路径
+                  </Button>
+                </Space>
+              ),
+            },
             {
               title: '状态',
               dataIndex: 'status',
@@ -263,7 +324,13 @@ export function StorageManagementPage() {
               },
             },
             { title: '最近检测', dataIndex: 'last_check_at', render: formatDateTime },
-            { title: '最近错误', dataIndex: 'last_error', render: (value: string | null | undefined) => value ?? '—' },
+            {
+              title: '最近错误',
+              dataIndex: 'last_error',
+              render: (value: string | null | undefined) => (
+                <Typography.Text type={value ? 'danger' : 'secondary'}>{value ?? '—'}</Typography.Text>
+              ),
+            },
             {
               title: '操作',
               key: 'actions',
@@ -278,21 +345,15 @@ export function StorageManagementPage() {
                   >
                     设为当前
                   </Button>
-                  <Button size="small" icon={<ReloadOutlined />} loading={checkMutation.isPending} onClick={() => checkMutation.mutate(row.id)}>检测</Button>
-                  <Button
-                    size="small"
-                    autoInsertSpace={false}
-                    onClick={() => {
-                      setEditingRow(row);
-                      editForm.setFieldsValue({ name: row.name, absolute_path: row.absolute_path });
-                      setEditOpen(true);
-                    }}
-                  >
+                  <Button size="small" icon={<ReloadOutlined />} loading={checkMutation.isPending} onClick={() => checkMutation.mutate(row.id)}>
+                    检测目录
+                  </Button>
+                  <Button size="small" onClick={() => openEditor(row)}>
                     编辑
                   </Button>
                   <Popconfirm
                     title="确认禁用该目录吗？"
-                    description="禁用后不会再接收新上传。"
+                    description="禁用后新上传文件将不再写入该目录。"
                     okText="确认禁用"
                     cancelText="取消"
                     onConfirm={() => disableMutation.mutate(row.id)}
@@ -326,20 +387,28 @@ export function StorageManagementPage() {
           void createForm.validateFields().then((values) => createMutation.mutate(values));
         }}
       >
-        <Form form={createForm} layout="vertical">
-          <Form.Item label="目录名称" name="name" rules={[{ required: true, message: '请输入目录名称' }]}>
-            <Input maxLength={128} placeholder="例如：本地盘A" />
-          </Form.Item>
-          <Form.Item label="绝对路径" name="absolute_path" rules={[{ required: true, message: '请输入绝对路径' }]}>
-            <Input placeholder="例如：D:\\CloudStorageData" />
-          </Form.Item>
-        </Form>
+        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+          <Alert
+            type="info"
+            showIcon
+            message="界面中主要显示目录名称"
+            description="这里填写的绝对路径会在系统内部保存，用于实际文件读写。"
+          />
+          <Form form={createForm} layout="vertical">
+            <Form.Item label="目录名称" name="name" rules={[{ required: true, message: '请输入目录名称' }]}>
+              <Input maxLength={128} placeholder="例如：本地盘 A" />
+            </Form.Item>
+            <Form.Item label="绝对路径" name="absolute_path" rules={[{ required: true, message: '请输入绝对路径' }]}>
+              <Input placeholder="例如：D:\\CloudStorageData" />
+            </Form.Item>
+          </Form>
+        </Space>
       </Modal>
 
       <Modal
         title={editingRow ? `编辑目录：${editingRow.name}` : '编辑目录'}
         open={editOpen}
-        okText="保存"
+        okText="保存修改"
         cancelText="取消"
         confirmLoading={updateMutation.isPending}
         onCancel={() => {
@@ -351,7 +420,12 @@ export function StorageManagementPage() {
         }}
       >
         <Space direction="vertical" size={12} style={{ width: '100%' }}>
-          <Alert type="warning" showIcon message="保存后将创建新的存储目录并切换为当前目录" />
+          <Alert
+            type="warning"
+            showIcon
+            message="保存后将创建新的存储目录并切换为当前目录"
+            description="历史文件仍会绑定到原目录，新上传文件会进入更新后的当前目录。"
+          />
           <Form form={editForm} layout="vertical">
             <Form.Item label="目录名称" name="name" rules={[{ required: true, message: '请输入目录名称' }]}>
               <Input maxLength={128} />
