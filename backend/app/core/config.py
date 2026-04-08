@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     initial_admin_username: str = "admin"
     initial_admin_password: str = "Admin123!"
+    storage_backend_mode: str = "fixed_local"
     storage_root: str = "./data/storage"
     max_upload_size_mb: int = 2048
     preview_max_size_mb: int = 200

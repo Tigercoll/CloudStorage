@@ -97,11 +97,32 @@ class DirectoryGrant(Base, TimestampMixin):
     created_by: Mapped[str] = mapped_column(String(36), ForeignKey("users.id"))
 
 
+class StorageDirectory(Base, TimestampMixin):
+    __tablename__ = "storage_directories"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    name: Mapped[str] = mapped_column(String(128))
+    absolute_path: Mapped[str] = mapped_column(Text, unique=True)
+    status: Mapped[str] = mapped_column(String(32), default="active", index=True)
+    is_current: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    is_writable: Mapped[bool] = mapped_column(Boolean, default=False)
+    last_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(36), ForeignKey("users.id"), nullable=True)
+    updated_by: Mapped[str | None] = mapped_column(String(36), ForeignKey("users.id"), nullable=True)
+
+
 class File(Base, TimestampMixin):
     __tablename__ = "files"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
     directory_id: Mapped[str] = mapped_column(String(36), ForeignKey("directories.id"), index=True)
+    storage_directory_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("storage_directories.id"),
+        nullable=True,
+        index=True,
+    )
     original_name: Mapped[str] = mapped_column(String(255))
     extension: Mapped[str] = mapped_column(String(16))
     mime_type: Mapped[str] = mapped_column(String(128))
@@ -123,6 +144,12 @@ class UploadSession(Base, TimestampMixin):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
     directory_id: Mapped[str] = mapped_column(String(36), ForeignKey("directories.id"), index=True)
+    storage_directory_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("storage_directories.id"),
+        nullable=True,
+        index=True,
+    )
     original_name: Mapped[str] = mapped_column(String(255))
     extension: Mapped[str] = mapped_column(String(16))
     mime_type: Mapped[str] = mapped_column(String(128))

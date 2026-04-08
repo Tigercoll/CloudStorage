@@ -34,8 +34,7 @@ def settings(tmp_path: Path) -> Settings:
 @pytest.fixture()
 def managed_settings(settings: Settings) -> Settings:
     managed = settings.model_copy(deep=True)
-    if hasattr(managed, "storage_backend_mode"):
-        managed.storage_backend_mode = "managed_local"
+    managed.storage_backend_mode = "managed_local"
     return managed
 
 
