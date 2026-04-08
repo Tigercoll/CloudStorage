@@ -241,3 +241,44 @@ def test_preview_content_reads_from_bound_storage_directory(
     )
     assert preview_response.status_code == 200
     assert preview_response.content == b"%PDF-preview-ok\n"
+
+
+def test_upload_complete_succeeds_with_audit_foreign_keys_enabled(client, auth_headers):
+    directory_response = client.post(
+        "/api/v1/directories",
+        json={"parent_id": None, "name": "fk-audit-upload"},
+        headers=auth_headers,
+    )
+    assert directory_response.status_code == 201
+    directory_id = directory_response.json()["data"]["id"]
+
+    session_response = client.post(
+        "/api/v1/upload-sessions",
+        json={
+            "directory_id": directory_id,
+            "original_name": "fk-audit.pdf",
+            "mime_type": "application/pdf",
+            "total_size_bytes": 18,
+            "part_size_bytes": 18,
+            "total_parts": 1,
+            "sha256": None,
+        },
+        headers=auth_headers,
+    )
+    assert session_response.status_code == 201
+    session_id = session_response.json()["data"]["upload_session_id"]
+
+    part_response = client.put(
+        f"/api/v1/upload-sessions/{session_id}/parts/1",
+        content=b"%PDF-fk-audit-ok\n",
+        headers={**auth_headers, "Content-Type": "application/octet-stream"},
+    )
+    assert part_response.status_code == 204
+
+    complete_response = client.post(
+        f"/api/v1/upload-sessions/{session_id}/complete",
+        json={"sha256": None},
+        headers=auth_headers,
+    )
+    assert complete_response.status_code == 201
+    assert complete_response.json()["data"]["preview_status"] == "ready"

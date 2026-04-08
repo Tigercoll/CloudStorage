@@ -29,6 +29,7 @@ services:
     build:
       context: .
       dockerfile: ops/docker/backend.Dockerfile
+      target: backend
     env_file:
       - .env.example
     environment:
@@ -47,6 +48,7 @@ services:
     build:
       context: .
       dockerfile: ops/docker/backend.Dockerfile
+      target: worker
     env_file:
       - .env.example
     environment:

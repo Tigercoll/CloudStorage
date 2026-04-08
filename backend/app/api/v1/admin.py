@@ -4,14 +4,14 @@ import json
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Request
-from sqlalchemy import or_, select
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.v1.deps import get_current_admin
 from app.core.database import get_db_session
 from app.core.errors import ApiError
 from app.core.responses import ok
-from app.models import AuditLog, Directory, File, Role, StorageDirectory, User
+from app.models import AuditLog, Directory, DirectoryGrant, File, FileTag, PreviewJob, Role, StorageDirectory, User
 from app.schemas.dto import (
     CreateStorageDirectoryRequest,
     CreateUserRequest,
@@ -557,6 +557,13 @@ def purge_item(
         storage = request.app.state.storage or get_storage_provider_for_file(session, item)
         original_key = item.storage_key
         preview_key = item.preview_storage_key
+        session.execute(
+            update(AuditLog)
+            .where(AuditLog.file_id == item.id)
+            .values(file_id=None)
+        )
+        session.execute(delete(FileTag).where(FileTag.file_id == item.id))
+        session.execute(delete(PreviewJob).where(PreviewJob.file_id == item.id))
         session.delete(item)
         storage.delete_object(original_key)
         storage.delete_object(preview_key)
@@ -586,6 +593,22 @@ def purge_item(
                     File.status == "deleted",
                 )
             ).all()
+        deleted_file_ids = [deleted_file.id for deleted_file in deleted_files]
+        if deleted_file_ids:
+            session.execute(
+                update(AuditLog)
+                .where(AuditLog.file_id.in_(deleted_file_ids))
+                .values(file_id=None)
+            )
+            session.execute(delete(FileTag).where(FileTag.file_id.in_(deleted_file_ids)))
+            session.execute(delete(PreviewJob).where(PreviewJob.file_id.in_(deleted_file_ids)))
+        if directory_ids:
+            session.execute(
+                update(AuditLog)
+                .where(AuditLog.directory_id.in_(directory_ids))
+                .values(directory_id=None)
+            )
+            session.execute(delete(DirectoryGrant).where(DirectoryGrant.directory_id.in_(directory_ids)))
         for deleted_file in deleted_files:
             storage = request.app.state.storage or get_storage_provider_for_file(session, deleted_file)
             storage.delete_object(deleted_file.storage_key)

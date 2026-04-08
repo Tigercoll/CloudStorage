@@ -250,6 +250,7 @@ def complete_upload_session(
     if preview_job:
         session.add(preview_job)
         enqueue_preview(file.id, settings.storage_root)
+    session.flush()
     write_audit_log(
         session,
         actor_id=user.id,
