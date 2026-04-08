@@ -34,6 +34,22 @@ docker compose up --build
 ```
 
 The backend container runs `alembic upgrade head` before starting Uvicorn.
+Docker Compose defaults to `fixed_local` storage mode and mounts `./data/storage` into containers.
+
+## Storage modes
+- `fixed_local` (default): backend reads/writes files under `STORAGE_ROOT`.
+- `managed_local`: storage roots are managed by system admin in Admin Console (`/admin/storage-directories`).
+
+### Non-Docker deployment with managed local storage
+1. Set `STORAGE_BACKEND_MODE=managed_local`.
+2. Start backend/worker services.
+3. Login as system admin and open Admin Console > Storage Management.
+4. Create a local storage directory with an absolute path and set it as current.
+5. After at least one current directory exists, upload in File Center becomes available for admins.
+
+Notes:
+- The service account must have read/write permission on configured absolute paths.
+- In `managed_local` mode, `STORAGE_ROOT` is not used for runtime writes.
 
 Default admin credentials come from `.env.example`:
 - username: `admin`

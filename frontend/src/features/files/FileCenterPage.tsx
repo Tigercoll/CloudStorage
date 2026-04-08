@@ -43,7 +43,8 @@ import dayjs from 'dayjs';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 
-import { apiClient } from '../../shared/api/client';
+import { useAuth } from '../auth/AuthContext';
+import { apiClient, getApiErrorCode } from '../../shared/api/client';
 import { downloadProtectedFile } from '../../shared/api/fileTransfers';
 import { uploadFileInChunks } from '../../shared/api/uploads';
 
@@ -88,6 +89,11 @@ type RowRecord = {
   preview_status: string;
   directory_id?: string;
   updated_at?: string;
+};
+
+type StorageRuntimeState = {
+  storageBackendMode: 'fixed_local' | 'managed_local';
+  hasCurrentDirectory: boolean;
 };
 
 const PERMISSION_LABELS: Record<keyof DirectoryPermissions, string> = {
@@ -162,6 +168,40 @@ function getPermissionTags(permissions: DirectoryPermissions) {
     .map(([, label]) => label);
 }
 
+function parseStorageRuntimeState(payload: unknown): StorageRuntimeState {
+  if (Array.isArray(payload)) {
+    const hasCurrentDirectory = payload.some((item) => Boolean(
+      item
+      && typeof item === 'object'
+      && 'is_current' in item
+      && (item as { is_current?: unknown }).is_current,
+    ));
+    return { storageBackendMode: 'managed_local', hasCurrentDirectory };
+  }
+
+  if (payload && typeof payload === 'object') {
+    const value = payload as {
+      storage_backend_mode?: unknown;
+      has_current_directory?: unknown;
+      directories?: unknown;
+    };
+    const storageBackendMode = value.storage_backend_mode === 'fixed_local' ? 'fixed_local' : 'managed_local';
+    const hasCurrentDirectory = typeof value.has_current_directory === 'boolean'
+      ? value.has_current_directory
+      : Array.isArray(value.directories)
+        ? value.directories.some((item) => Boolean(
+          item
+          && typeof item === 'object'
+          && 'is_current' in item
+          && (item as { is_current?: unknown }).is_current,
+        ))
+        : false;
+    return { storageBackendMode, hasCurrentDirectory };
+  }
+
+  return { storageBackendMode: 'managed_local', hasCurrentDirectory: false };
+}
+
 function InfoHero({ title, subtitle, extra }: { title: string; subtitle: string; extra?: ReactNode }) {
   return (
     <Card
@@ -201,6 +241,7 @@ function MetricCards({ items }: { items: Array<{ label: string; value: string; h
 }
 
 export function FileCenterPage() {
+  const auth = useAuth();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [messageApi, messageContext] = message.useMessage();
@@ -270,6 +311,24 @@ export function FileCenterPage() {
     },
     onError: (error) => {
       messageApi.error(extractErrorMessage(error, '创建目录失败。'));
+    },
+  });
+
+  const storageRuntimeQuery = useQuery({
+    queryKey: ['file-center-storage-runtime', auth.user?.id],
+    enabled: auth.isAdmin,
+    retry: false,
+    staleTime: 60_000,
+    queryFn: async () => {
+      try {
+        const response = await apiClient.get('/api/v1/admin/storage-directories');
+        return parseStorageRuntimeState(response.data?.data);
+      } catch (error) {
+        if (getApiErrorCode(error) === 'STORAGE_MODE_DISABLED') {
+          return { storageBackendMode: 'fixed_local', hasCurrentDirectory: true } as StorageRuntimeState;
+        }
+        throw error;
+      }
     },
   });
 
@@ -357,6 +416,12 @@ export function FileCenterPage() {
   const currentPermissions = childrenQuery.data?.permissions ?? {};
   const permissionTags = getPermissionTags(currentPermissions);
   const isSearchMode = Boolean(searchKeyword.trim());
+  const storageRuntimeState = storageRuntimeQuery.data;
+  const uploadDisabledByStorage = Boolean(
+    auth.isAdmin
+      && storageRuntimeState?.storageBackendMode === 'managed_local'
+      && !storageRuntimeState?.hasCurrentDirectory,
+  );
 
   const directoryOptions = useMemo(() => {
     const list: Array<{ id: string; name: string }> = [];
@@ -516,6 +581,8 @@ export function FileCenterPage() {
           {permissionTags.length > 0 ? <Alert type="info" showIcon message="当前目录权限" description={<Space wrap>{permissionTags.map((tag) => <Tag color="blue" key={tag}>{tag}</Tag>)}</Space>} /> : null}
           {isSearchMode ? <Alert type="warning" showIcon message="正在查看搜索结果" description="搜索范围限定在当前目录及其有权限访问的范围内。" /> : null}
 
+          {uploadDisabledByStorage ? <Alert type="warning" showIcon message="请先在管理后台配置本地存储目录" /> : null}
+
           {uploadingFileName ? (
             <Card style={{ borderRadius: 18 }}>
               <Typography.Text strong>{`正在上传：${uploadingFileName}`}</Typography.Text>
@@ -528,7 +595,7 @@ export function FileCenterPage() {
             style={{ borderRadius: 18 }}
             extra={
               <Space wrap>
-                <Button type="primary" icon={<UploadOutlined />} disabled={!selectedDirectoryId || !currentPermissions.can_upload || uploadMutation.isPending} onClick={() => uploadInputRef.current?.click()}>上传文件</Button>
+                <Button type="primary" icon={<UploadOutlined />} disabled={!selectedDirectoryId || !currentPermissions.can_upload || uploadMutation.isPending || uploadDisabledByStorage} onClick={() => uploadInputRef.current?.click()}>上传文件</Button>
                 <input ref={uploadInputRef} hidden type="file" onChange={(event) => { const file = event.target.files?.[0]; if (file) uploadMutation.mutate(file); event.currentTarget.value = ''; }} />
                 <Button icon={<PlusOutlined />} disabled={!selectedDirectoryId || !currentPermissions.can_upload} onClick={() => setCreateFolderOpen(true)}>新建目录</Button>
                 <Input.Search value={searchInput} placeholder="搜索当前目录范围内的文件或目录" allowClear enterButton={<FileSearchOutlined />} style={{ width: 320 }} onChange={(event) => setSearchInput(event.target.value)} onSearch={(value) => setSearchKeyword(value.trim())} />

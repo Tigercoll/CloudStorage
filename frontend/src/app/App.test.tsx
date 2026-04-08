@@ -103,4 +103,31 @@ describe('App routing', () => {
 
     expect(await screen.findByText('存储管理')).toBeInTheDocument();
   });
+  it('shows upload disabled message when managed local mode has no storage directory', async () => {
+    getMock.mockImplementation(async (url: string) => {
+      if (url === '/api/v1/admin/storage-directories') {
+        return {
+          data: {
+            data: {
+              storage_backend_mode: 'managed_local',
+              has_current_directory: false,
+              directories: [],
+            },
+          },
+        };
+      }
+      return { data: { data: [] } };
+    });
+
+    renderApp('/app/files', {
+      token: 'token',
+      user: {
+        username: 'admin',
+        display_name: 'Administrator',
+        roles: ['system_admin'],
+      },
+    });
+
+    expect(await screen.findByText('请先在管理后台配置本地存储目录')).toBeInTheDocument();
+  });
 });
