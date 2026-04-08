@@ -32,6 +32,14 @@ def settings(tmp_path: Path) -> Settings:
 
 
 @pytest.fixture()
+def managed_settings(settings: Settings) -> Settings:
+    managed = settings.model_copy(deep=True)
+    if hasattr(managed, "storage_backend_mode"):
+        managed.storage_backend_mode = "managed_local"
+    return managed
+
+
+@pytest.fixture()
 def db_session(settings: Settings):
     engine = create_engine(settings.database_url, future=True)
     TestingSessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True)
@@ -41,8 +49,7 @@ def db_session(settings: Settings):
     engine.dispose()
 
 
-@pytest.fixture()
-def client(settings: Settings, db_session):
+def _build_test_client(settings: Settings, db_session):
     app = create_app(settings)
 
     def override_get_db():
@@ -50,6 +57,16 @@ def client(settings: Settings, db_session):
 
     app.dependency_overrides[get_db_session] = override_get_db
     return TestClient(app)
+
+
+@pytest.fixture()
+def client(settings: Settings, db_session):
+    return _build_test_client(settings, db_session)
+
+
+@pytest.fixture()
+def managed_client(managed_settings: Settings, db_session):
+    return _build_test_client(managed_settings, db_session)
 
 
 @pytest.fixture()
@@ -79,6 +96,17 @@ def admin_user(db_session, seeded_roles):
 @pytest.fixture()
 def auth_headers(client: TestClient, admin_user):
     response = client.post(
+        "/api/v1/auth/login",
+        json={"username": "admin", "password": "Admin123!"},
+    )
+    assert response.status_code == 200, response.text
+    token = response.json()["data"]["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture()
+def managed_auth_headers(managed_client: TestClient, admin_user):
+    response = managed_client.post(
         "/api/v1/auth/login",
         json={"username": "admin", "password": "Admin123!"},
     )

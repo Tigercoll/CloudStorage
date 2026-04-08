@@ -82,3 +82,32 @@ def test_docx_upload_creates_pending_preview_job(client, auth_headers):
 
     assert complete_response.status_code == 201
     assert complete_response.json()["data"]["preview_status"] == "pending"
+
+
+def test_upload_session_requires_current_storage_directory_in_managed_mode(
+    managed_client,
+    managed_auth_headers,
+):
+    directory_response = managed_client.post(
+        "/api/v1/directories",
+        json={"parent_id": None, "name": "managed-folder"},
+        headers=managed_auth_headers,
+    )
+    assert directory_response.status_code == 201
+    directory_id = directory_response.json()["data"]["id"]
+
+    response = managed_client.post(
+        "/api/v1/upload-sessions",
+        json={
+            "directory_id": directory_id,
+            "original_name": "missing-storage.pdf",
+            "mime_type": "application/pdf",
+            "total_size_bytes": 16,
+            "part_size_bytes": 16,
+            "total_parts": 1,
+            "sha256": None,
+        },
+        headers=managed_auth_headers,
+    )
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "STORAGE_DIRECTORY_NOT_CONFIGURED"
