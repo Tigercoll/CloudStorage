@@ -56,7 +56,7 @@ def test_docx_upload_enqueues_preview_conversion(monkeypatch, client, auth_heade
     directory_id = _create_directory(client, auth_headers, "preview-queue")
     captured: list[tuple[str, str]] = []
 
-    def fake_enqueue(file_id: str, storage_root: str):
+    def fake_enqueue(file_id: str, storage_root: str, storage_directory_id: str | None = None):
         captured.append((file_id, storage_root))
 
     monkeypatch.setattr("app.api.v1.files.enqueue_preview", fake_enqueue, raising=False)
@@ -91,7 +91,7 @@ def test_preview_retry_enqueues_preview_conversion(monkeypatch, client, auth_hea
 
     captured: list[tuple[str, str]] = []
 
-    def fake_enqueue(file_id_value: str, storage_root: str):
+    def fake_enqueue(file_id_value: str, storage_root: str, storage_directory_id: str | None = None):
         captured.append((file_id_value, storage_root))
 
     monkeypatch.setattr("app.api.v1.files.enqueue_preview", fake_enqueue, raising=False)

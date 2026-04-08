@@ -247,9 +247,9 @@ def complete_upload_session(
         preview_max_size_mb=settings.preview_max_size_mb,
     )
     session.add(file)
+    should_enqueue_preview = preview_job is not None
     if preview_job:
         session.add(preview_job)
-        enqueue_preview(file.id, settings.storage_root)
     session.flush()
     write_audit_log(
         session,
@@ -262,6 +262,8 @@ def complete_upload_session(
         request=request,
     )
     session.commit()
+    if should_enqueue_preview:
+        enqueue_preview(file.id, settings.storage_root, file.storage_directory_id)
     return ok(
         serialize_file(file, resolve_directory_permissions(session, user, directory)),
         status_code=201,
@@ -455,7 +457,6 @@ def retry_preview(
     file.preview_status = "pending"
     file.preview_error = None
     session.add(PreviewJob(file_id=file.id, status="pending", created_by=user.id))
-    enqueue_preview(file.id, settings.storage_root)
     write_audit_log(
         session,
         actor_id=user.id,
@@ -467,4 +468,5 @@ def retry_preview(
         request=request,
     )
     session.commit()
+    enqueue_preview(file.id, settings.storage_root, file.storage_directory_id)
     return ok(serialize_file(file, permissions))
